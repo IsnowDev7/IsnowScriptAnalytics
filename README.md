@@ -1,6 +1,6 @@
 # Isnow Script Analytics
 
-A small Node service that counts active script sessions and provides a protected moderation dashboard. The Roblox client sends only the local player's Roblox UserId, username, a random session ID, and script name. It does not collect display names, keys, or message content.
+A small Node service that counts active script sessions and provides a protected moderation dashboard. The Roblox client sends the local player's Roblox UserId, username, a random session ID, and script name. It does not collect display names, keys, or message content.
 
 ## Run locally
 
@@ -27,25 +27,26 @@ Keep `ADMIN_TOKEN` private. Do not put it in a Roblox script, public repository,
 
 Open the deployed service URL. The protected dashboard shows:
 
-- Total users currently sending heartbeats
+- Users currently online
+- Permanent-in-process known-user list with online/offline status
 - Roblox username and UserId
 - Roblox avatar headshot when available
 - Ban and unban controls by UserId and username
-- Kick control for currently connected sessions
+- Kick control for currently connected users
 
-Kick and ban enforcement happens on the client at the next heartbeat. A ban persists only for the life of the service process unless a persistent database is added; Render restarts and free-tier sleep clear the in-memory player and ban lists.
+User records are deduplicated by Roblox UserId. Re-executing the loader updates the same record and increments its execution count instead of creating another user. The known-user list and bans are held in memory, so Render restarts or free-tier sleep clear them; use Redis or Postgres for persistence across restarts.
+
+Kick and ban enforcement happens on the next heartbeat. The APL Premium auto-execute queue reloads the APL wrapper itself, so it cannot bypass the analytics and moderation check by going directly to the protected loader.
 
 ## Roblox integration
 
-`roblox-analytics.lua` and the APL Premium loader send a heartbeat immediately and every 30 seconds. Sessions expire after 90 seconds without a heartbeat. If the server returns `banned` or `kick`, the client calls `LocalPlayer:Kick()` and does not load the protected script for a ban response.
-
-The service currently stores data in memory. For multiple instances or bans that survive restarts, use a persistent database such as Redis or Postgres.
+`roblox-analytics.lua` and the APL Premium loader send a heartbeat immediately and every 30 seconds. Sessions are considered offline after 90 seconds without a heartbeat. If the server returns `banned` or `kick`, the client calls `LocalPlayer:Kick()` and the protected script is not loaded for a ban response.
 
 ## Endpoints
 
 - `GET /api/stats` — public aggregate count only
 - `GET /api/heartbeat` — client heartbeat and moderation response
-- `GET /api/admin/players` — authenticated live player list
+- `GET /api/admin/players` — authenticated permanent-in-process user list with online status
 - `GET /api/admin/bans` — authenticated ban lists
 - `POST /api/admin/ban` — authenticated ban by UserId and/or username
 - `POST /api/admin/unban` — authenticated unban by UserId and/or username
