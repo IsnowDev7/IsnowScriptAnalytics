@@ -1,5 +1,5 @@
 local HttpService = game:GetService("HttpService")
-local AnalyticsUrl = "https://YOUR-DEPLOYMENT-DOMAIN/api/heartbeat"
+local AnalyticsUrl = "https://isnowanalytics.onrender.com/api/heartbeat"
 local ScriptName = "isnow-script"
 local Session = HttpService:GenerateGUID(false):gsub("-", "")
 

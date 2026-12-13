@@ -29,13 +29,13 @@ Create a new **Web Service** from this repository, or use the included `render.y
 After deployment, copy the Render URL, for example `https://isnow-script-analytics.onrender.com`, into `roblox-analytics.lua`:
 
 ```lua
-local AnalyticsUrl = "https://YOUR-RENDER-URL.onrender.com/api/heartbeat"
+local AnalyticsUrl = "https://isnowanalytics.onrender.com/api/heartbeat"
 ```
 
 Use the dashboard URL to view only the active count:
 
 ```text
-https://YOUR-RENDER-URL.onrender.com
+https://isnowanalytics.onrender.com
 ```
 
 The free Render service may sleep when unused, so the first request can take a few seconds. This version stores active sessions in memory; restarting or sleeping the service resets the current count.
