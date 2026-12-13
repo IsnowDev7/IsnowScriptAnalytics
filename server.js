@@ -35,6 +35,16 @@ function cleanUsername(value) {
   return /^[A-Za-z0-9_]{3,20}$/.test(name) ? name : ""
 }
 
+function cleanPlaceId(value) {
+  const id = String(value || "").trim()
+  return /^\d{1,20}$/.test(id) ? id : ""
+}
+
+function cleanJobId(value) {
+  const id = String(value || "").trim()
+  return /^[a-fA-F0-9-]{8,80}$/.test(id) ? id : ""
+}
+
 function identityKey(userId, username, session) {
   if (userId) return `id:${userId}`
   if (username) return `name:${username.toLowerCase()}`
@@ -79,6 +89,8 @@ app.get("/api/heartbeat", (req, res) => {
   const script = String(req.query.script || "default")
   const userId = String(req.query.userId || "")
   const username = cleanUsername(req.query.username)
+  const placeId = cleanPlaceId(req.query.placeId)
+  const jobId = cleanJobId(req.query.jobId)
   if (!validSession(session)) return res.status(400).json({ error: "invalid session" })
   if (userId && !validUserId(userId)) return res.status(400).json({ error: "invalid userId" })
 
@@ -91,6 +103,8 @@ app.get("/api/heartbeat", (req, res) => {
   }
   user.userId = userId || user.userId || ""
   user.username = username || user.username || "Unknown"
+  user.placeId = placeId || user.placeId || ""
+  user.jobId = jobId || user.jobId || ""
   user.script = script
   user.lastSeen = Date.now()
   user.lastSession = session
@@ -134,6 +148,11 @@ app.get("/api/admin/players", adminOnly, async (_req, res) => {
     online: Boolean(user.online),
     banned: isBanned(user.userId, user.username),
     headshot: await headshotFor(user.userId),
+    profileUrl: user.userId ? `https://www.roblox.com/users/${user.userId}/profile` : "",
+    joinUrl: user.online && user.placeId && user.jobId
+      ? `https://www.roblox.com/games/start?placeId=${user.placeId}&gameInstanceId=${encodeURIComponent(user.jobId)}`
+      : "",
+    placeId: user.placeId || "",
   })))
   res.json({
     active: players.filter((player) => player.online).length,
