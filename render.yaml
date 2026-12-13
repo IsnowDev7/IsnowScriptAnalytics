@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: isnow-script-analytics
+    name: isnowscript
     runtime: node
     plan: free
     buildCommand: npm install

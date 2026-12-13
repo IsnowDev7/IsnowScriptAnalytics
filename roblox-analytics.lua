@@ -1,7 +1,7 @@
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
-local AnalyticsUrl = "https://isnowanalytics.onrender.com/api/heartbeat"
+local AnalyticsUrl = "https://isnowscript.onrender.com/api/heartbeat"
 local ScriptName = "isnow-script"
 local Session = HttpService:GenerateGUID(false):gsub("-", "")
 local Stopped = false

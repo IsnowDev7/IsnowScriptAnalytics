@@ -1,4 +1,4 @@
-# Isnow Script Analytics
+# IsnowScript
 
 A small Node service that counts active script sessions and provides a protected moderation dashboard. The Roblox client sends the local player's Roblox UserId, username, a random session ID, script name, PlaceId, and JobId. It does not collect display names, keys, or message content.
 
