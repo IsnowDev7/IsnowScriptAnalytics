@@ -23,7 +23,9 @@ Create a Render Web Service from this repository, or use the included `render.ya
 
 Keep `ADMIN_TOKEN` private. Do not put it in a Roblox script, public repository, URL, or screenshot.
 
-The service now stores published script records in `SCRIPT_STORE_PATH` (default `./data/scripts.json`). The included free Render service has ephemeral storage, so configure a persistent disk or replace the store with a database before relying on it after deploys or restarts.
+The service autosaves published scripts, projects, bans, known users, execution totals, last saved CCU, and peak CCU to `STATE_STORE_PATH` (default `./data/state.json`). The dashboard now has a prominent **Scripts / Publish** tab with project grouping. On startup, saved users are restored as known users but are not counted as currently online until a fresh heartbeat arrives; `/api/stats` also exposes `lastSavedCcu` and `peakCcu`.
+
+For Render restarts to retain this data, `STATE_STORE_PATH` must point to a persistent disk or external database. The free Render filesystem is ephemeral and cannot guarantee recovery after a host restart. The included `render.yaml` sets the path, but a persistent Render disk must be attached in the Render service settings (or the app must be migrated to Postgres/Redis).
 
 ## Dashboard
 

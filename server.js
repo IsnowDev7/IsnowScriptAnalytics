@@ -12,11 +12,14 @@ const bannedUsernames = new Map()
 const kickRequests = new Set()
 const headshotCache = new Map()
 const scripts = new Map()
+const projects = new Map()
+const metrics = { lastCcu: 0, peakCcu: 0, lastCcuAt: 0 }
 const deliveryHits = new Map()
 const deliveryTickets = new Map()
 const adminToken = String(process.env.ADMIN_TOKEN || "").trim()
-const scriptStore = String(process.env.SCRIPT_STORE_PATH || "./data/scripts.json")
+const stateStore = String(process.env.STATE_STORE_PATH || "./data/state.json")
 const maxSourceBytes = 1_500_000
+const bootTime = Date.now()
 
 app.set("trust proxy", 1)
 app.use(express.json({ limit: "2mb" }))
@@ -25,7 +28,7 @@ app.use(express.static("public"))
 function cleanup() {
   const cutoff = Date.now() - ttl
   for (const [key, user] of users) {
-    user.online = user.lastSeen >= cutoff
+    user.online = user.lastSeen >= cutoff && user.lastSeen >= bootTime
     if (!user.userId && !user.username && user.lastSeen < cutoff) users.delete(key)
   }
   const oldHitCutoff = Date.now() - 60_000
@@ -54,13 +57,44 @@ function adminOnly(req, res, next) {
 }
 function hashKey(value) { return crypto.createHash("sha256").update(value).digest("hex") }
 function sameKey(a, expectedHash) { const left = Buffer.from(hashKey(a)); const right = Buffer.from(expectedHash || ""); return right.length === left.length && crypto.timingSafeEqual(left, right) }
-function persistScripts() {
-  try { fs.mkdirSync(path.dirname(scriptStore), { recursive: true }); fs.writeFileSync(scriptStore, JSON.stringify([...scripts.values()], null, 2), "utf8") }
-  catch (error) { console.error("script persistence failed:", error.message) }
+let persistTimer = null
+function persistState() {
+  try {
+    fs.mkdirSync(path.dirname(stateStore), { recursive: true })
+    const snapshot = {
+      savedAt: Date.now(),
+      users: [...users.values()].map(({ lastSession, ...user }) => ({ ...user, online: false })),
+      bannedUserIds: [...bannedUserIds],
+      bannedUsernames: [...bannedUsernames.entries()],
+      scripts: [...scripts.values()],
+      projects: [...projects.values()],
+      metrics,
+    }
+    const temporary = `${stateStore}.tmp`
+    fs.writeFileSync(temporary, JSON.stringify(snapshot), "utf8")
+    fs.renameSync(temporary, stateStore)
+  } catch (error) { console.error("state persistence failed:", error.message) }
 }
-function loadScripts() {
-  try { const data = JSON.parse(fs.readFileSync(scriptStore, "utf8")); if (Array.isArray(data)) for (const item of data) if (item?.id && item?.keyHash && item?.source) scripts.set(item.id, item) }
-  catch {}
+function schedulePersist() {
+  if (persistTimer) return
+  persistTimer = setTimeout(() => { persistTimer = null; persistState() }, 1000)
+}
+function loadState() {
+  try {
+    const data = JSON.parse(fs.readFileSync(stateStore, "utf8"))
+    if (Array.isArray(data.users)) for (const user of data.users) if (user?.key) users.set(user.key, { ...user, online: false })
+    if (Array.isArray(data.bannedUserIds)) data.bannedUserIds.forEach((id) => bannedUserIds.add(String(id)))
+    if (Array.isArray(data.bannedUsernames)) data.bannedUsernames.forEach(([key, value]) => bannedUsernames.set(key, value))
+    if (Array.isArray(data.scripts)) for (const item of data.scripts) if (item?.id && item?.keyHash && item?.source) scripts.set(item.id, item)
+    if (Array.isArray(data.projects)) for (const project of data.projects) if (project?.id && project?.name) projects.set(project.id, project)
+    if (data.metrics) Object.assign(metrics, data.metrics)
+  } catch {}
+}
+function cleanProjectName(value) { return String(value || "Default").trim().replace(/[^A-Za-z0-9 _.-]/g, "").replace(/\s+/g, " ").slice(0, 80) || "Default" }
+function ensureProject(name) {
+  const clean = cleanProjectName(name); let project = [...projects.values()].find((item) => item.name.toLowerCase() === clean.toLowerCase())
+  if (!project) { project = { id: crypto.randomBytes(10).toString("hex"), name: clean, scriptIds: [], createdAt: Date.now(), updatedAt: Date.now() }; projects.set(project.id, project) }
+  return project
 }
 function baseUrl(req) { return `${req.protocol}://${req.get("host")}` }
 function deliveryAllowed(id, res) {
@@ -111,7 +145,7 @@ end)
 return run()
 `
 }
-loadScripts()
+loadState()
 
 async function headshotFor(userId) {
   if (!validUserId(userId)) return ""
@@ -124,21 +158,22 @@ app.get("/api/heartbeat", (req, res) => {
   cleanup(); const session = String(req.query.session || ""); const script = String(req.query.script || "default"); const userId = String(req.query.userId || ""); const username = cleanUsername(req.query.username); const placeId = cleanPlaceId(req.query.placeId); const jobId = cleanJobId(req.query.jobId)
   if (!validSession(session)) return res.status(400).json({ error: "invalid session" }); if (userId && !validUserId(userId)) return res.status(400).json({ error: "invalid userId" })
   const key = identityKey(userId, username, session); const previous = users.get(key); const user = previous || { key, firstSeen: Date.now(), totalExecutions: 0 }
-  user.userId = userId || user.userId || ""; user.username = username || user.username || "Unknown"; user.placeId = placeId || user.placeId || ""; user.jobId = jobId || user.jobId || ""; user.script = script; user.lastSeen = Date.now(); user.lastSession = session; user.totalExecutions += 1; user.online = true; users.set(key, user)
+  user.userId = userId || user.userId || ""; user.username = username || user.username || "Unknown"; user.placeId = placeId || user.placeId || ""; user.jobId = jobId || user.jobId || ""; user.script = script; user.lastSeen = Date.now(); user.lastSession = session; user.totalExecutions += 1; user.online = true; users.set(key, user); const currentCcu = [...users.values()].filter((item) => item.online).length; metrics.lastCcu = currentCcu; metrics.peakCcu = Math.max(metrics.peakCcu, currentCcu); metrics.lastCcuAt = Date.now(); schedulePersist()
   const banned = isBanned(user.userId, user.username); const kick = kickRequests.has(key); if (kick) kickRequests.delete(key)
   res.json({ ok: true, active: [...users.values()].filter((item) => item.online).length, banned, kick, reason: banned ? "Access revoked by administrator" : kick ? "Removed by administrator" : "" })
 })
-app.get("/api/stats", (_req, res) => { cleanup(); res.json({ active: [...users.values()].filter((user) => user.online).length, updatedAt: new Date().toISOString() }) })
+app.get("/api/stats", (_req, res) => { cleanup(); const active = [...users.values()].filter((user) => user.online).length; res.json({ active, currentCcu: active, lastSavedCcu: metrics.lastCcu, peakCcu: metrics.peakCcu, lastSavedAt: metrics.lastCcuAt, knownUsers: users.size, updatedAt: new Date().toISOString() }) })
 app.get("/api/admin/me", adminOnly, (_req, res) => res.json({ ok: true }))
-app.get("/api/admin/scripts", adminOnly, (_req, res) => res.json({ scripts: [...scripts.values()].sort((a, b) => b.createdAt - a.createdAt).map((item) => ({ id: item.id, name: item.name, version: item.version, bytes: item.bytes, createdAt: item.createdAt })) }))
+app.get("/api/admin/scripts", adminOnly, (_req, res) => res.json({ scripts: [...scripts.values()].sort((a, b) => b.createdAt - a.createdAt).map((item) => ({ id: item.id, name: item.name, project: item.projectName || "Default", version: item.version, bytes: item.bytes, createdAt: item.createdAt })) }))
+app.get("/api/admin/projects", adminOnly, (_req, res) => res.json({ projects: [...projects.values()].sort((a, b) => b.updatedAt - a.updatedAt).map(({ scriptIds, ...project }) => ({ ...project, scripts: scriptIds.length })) }))
 app.post("/api/admin/scripts", adminOnly, (req, res) => {
-  const name = cleanScriptName(req.body?.name); const source = String(req.body?.source || "")
+  const name = cleanScriptName(req.body?.name); const project = ensureProject(req.body?.project); const source = String(req.body?.source || "")
   if (!name) return res.status(400).json({ error: "a script name is required" }); if (!source.trim()) return res.status(400).json({ error: "script source is required" }); if (Buffer.byteLength(source, "utf8") > maxSourceBytes) return res.status(413).json({ error: `source exceeds ${maxSourceBytes} bytes` })
-  const id = crypto.randomBytes(16).toString("hex"); const accessKey = crypto.randomBytes(32).toString("base64url"); const item = { id, name, version: 1, source, bytes: Buffer.byteLength(source, "utf8"), keyHash: hashKey(accessKey), createdAt: Date.now() }
-  scripts.set(id, item); persistScripts(); const loaderUrl = `${baseUrl(req)}/api/loader/${id}?key=${encodeURIComponent(accessKey)}`
-  res.status(201).json({ ok: true, id, name, version: item.version, createdAt: item.createdAt, loaderUrl, loadstring: `loadstring(game:HttpGet(${JSON.stringify(loaderUrl)}))()` })
+  const id = crypto.randomBytes(16).toString("hex"); const accessKey = crypto.randomBytes(32).toString("base64url"); const item = { id, name, projectId: project.id, projectName: project.name, version: 1, source, bytes: Buffer.byteLength(source, "utf8"), keyHash: hashKey(accessKey), createdAt: Date.now() }
+  scripts.set(id, item); project.scriptIds.push(id); project.updatedAt = Date.now(); schedulePersist(); const loaderUrl = `${baseUrl(req)}/api/loader/${id}?key=${encodeURIComponent(accessKey)}`
+  res.status(201).json({ ok: true, id, name, project: project.name, version: item.version, createdAt: item.createdAt, loaderUrl, loadstring: `loadstring(game:HttpGet(${JSON.stringify(loaderUrl)}))()` })
 })
-app.delete("/api/admin/scripts/:id", adminOnly, (req, res) => { if (!scripts.delete(String(req.params.id))) return res.status(404).json({ error: "script not found" }); persistScripts(); res.json({ ok: true }) })
+app.delete("/api/admin/scripts/:id", adminOnly, (req, res) => { const id = String(req.params.id); const item = scripts.get(id); if (!item) return res.status(404).json({ error: "script not found" }); scripts.delete(id); const project = projects.get(item.projectId); if (project) { project.scriptIds = project.scriptIds.filter((scriptId) => scriptId !== id); project.updatedAt = Date.now() }; schedulePersist(); res.json({ ok: true }) })
 function keyAccess(req, res, next) {
   const item = scripts.get(String(req.params.id)); const key = String(req.query.key || "")
   if (!item || !key || !sameKey(key, item.keyHash)) return res.status(404).type("text/plain").send("not found")
@@ -173,7 +208,7 @@ app.get("/api/admin/players", adminOnly, async (_req, res) => {
   res.json({ active: players.filter((player) => player.online).length, total: players.length, players })
 })
 app.get("/api/admin/bans", adminOnly, (_req, res) => res.json({ userIds: [...bannedUserIds], usernames: [...bannedUsernames.values()] }))
-app.post("/api/admin/ban", adminOnly, (req, res) => { const userId = String(req.body?.userId || "").trim(); const username = cleanUsername(req.body?.username); if (!userId && !username) return res.status(400).json({ error: "userId or username is required" }); if (userId && !validUserId(userId)) return res.status(400).json({ error: "invalid userId" }); if (userId) bannedUserIds.add(userId); if (username) bannedUsernames.set(username.toLowerCase(), username); res.json({ ok: true }) })
-app.post("/api/admin/unban", adminOnly, (req, res) => { const userId = String(req.body?.userId || "").trim(); const username = cleanUsername(req.body?.username); if (userId) bannedUserIds.delete(userId); if (username) bannedUsernames.delete(username.toLowerCase()); res.json({ ok: true }) })
+app.post("/api/admin/ban", adminOnly, (req, res) => { const userId = String(req.body?.userId || "").trim(); const username = cleanUsername(req.body?.username); if (!userId && !username) return res.status(400).json({ error: "userId or username is required" }); if (userId && !validUserId(userId)) return res.status(400).json({ error: "invalid userId" }); if (userId) bannedUserIds.add(userId); if (username) bannedUsernames.set(username.toLowerCase(), username); schedulePersist(); res.json({ ok: true }) })
+app.post("/api/admin/unban", adminOnly, (req, res) => { const userId = String(req.body?.userId || "").trim(); const username = cleanUsername(req.body?.username); if (userId) bannedUserIds.delete(userId); if (username) bannedUsernames.delete(username.toLowerCase()); schedulePersist(); res.json({ ok: true }) })
 app.post("/api/admin/kick", adminOnly, (req, res) => { const userId = String(req.body?.userId || "").trim(); const username = cleanUsername(req.body?.username); const targets = [...users.values()].filter((user) => user.online && ((userId && user.userId === userId) || (username && user.username.toLowerCase() === username.toLowerCase()))); if (!targets.length) return res.status(404).json({ error: "player is not currently online" }); targets.forEach((user) => kickRequests.add(user.key)); res.json({ ok: true, matched: targets.length }) })
 app.listen(port, () => console.log(`analytics listening on ${port}`))
