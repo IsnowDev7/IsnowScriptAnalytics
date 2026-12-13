@@ -43,7 +43,7 @@ User records are deduplicated by Roblox UserId. Re-executing the loader updates 
 
 Publishing creates a random script ID and a separate high-entropy access key. Only a SHA-256 hash of the key is stored on the server. The dashboard receives an unlisted loader URL and a ready-to-copy Roblox loadstring. Delivery responses use `no-store`, `private`, and `X-Robots-Tag: noindex, nofollow, noarchive`; invalid keys return the same `404` response as missing scripts, and delivery is rate limited per script.
 
-The generated loader queues itself with `queue_on_teleport` (including common `syn` and `queueonteleport` aliases), re-queues on Roblox teleport events, then fetches and executes the published source. This covers server hops and normal rejoin flows when the executor supports teleport queuing. Roblox does not expose a universal client-side API that can guarantee recovery after every crash, forced disconnect, or executor restart, so no loader can truthfully promise 100% automatic recovery in those cases.
+The generated loader is a permanent bootstrap, not the source itself. It requests a random short-lived ticket, uses that ticket once to download the source, and then queues the bootstrap with `queue_on_teleport` (including common `syn` and `queueonteleport` aliases). It also re-queues on Roblox teleport events. This covers server hops and normal rejoin flows when the executor supports teleport queuing. Replaying a used ticket returns the denial response. Roblox does not expose a universal client-side API that can guarantee recovery after every crash, forced disconnect, or executor restart, so no loader can truthfully promise 100% automatic recovery in those cases.
 
 The system reduces casual discovery and scraping; it cannot make client-delivered Luau impossible to fetch, dump, trace, or deobfuscate. A determined executor must receive the source in order to execute it. Keep secrets, API keys, and privileged logic on a server-side API rather than in published client source.
 
@@ -59,8 +59,9 @@ The system reduces casual discovery and scraping; it cannot make client-delivere
 - `GET /api/admin/scripts` — authenticated published-script metadata
 - `POST /api/admin/scripts` — authenticated publish endpoint; accepts `{ "name": "...", "source": "..." }`
 - `DELETE /api/admin/scripts/:id` — authenticated script deletion
-- `GET /api/loader/:id?key=...` — unlisted generated Roblox loader
-- `GET /api/script/:id?key=...` — unlisted source delivery endpoint
+- `GET /api/loader/:id?key=...` — permanent bootstrap loader; it does not contain the source
+- `GET /api/ticket/:id?key=...&nonce=...` — short-lived ticket endpoint used by the bootstrap
+- `GET /api/script/:id?ticket=...` — one-time source delivery endpoint
 
 Kick and ban enforcement happens on the next heartbeat. The APL Premium auto-execute queue reloads the APL wrapper itself, so it cannot bypass the analytics and moderation check by going directly to the protected loader.
 

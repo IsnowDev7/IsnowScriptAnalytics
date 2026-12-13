@@ -13,6 +13,7 @@ const kickRequests = new Set()
 const headshotCache = new Map()
 const scripts = new Map()
 const deliveryHits = new Map()
+const deliveryTickets = new Map()
 const adminToken = String(process.env.ADMIN_TOKEN || "").trim()
 const scriptStore = String(process.env.SCRIPT_STORE_PATH || "./data/scripts.json")
 const maxSourceBytes = 1_500_000
@@ -29,6 +30,8 @@ function cleanup() {
   }
   const oldHitCutoff = Date.now() - 60_000
   for (const [key, hit] of deliveryHits) if (hit.started < oldHitCutoff) deliveryHits.delete(key)
+  const ticketCutoff = Date.now()
+  for (const [key, ticket] of deliveryTickets) if (ticket.expiresAt <= ticketCutoff || ticket.used) deliveryTickets.delete(key)
 }
 function validSession(value) { return typeof value === "string" && /^[a-zA-Z0-9_-]{16,128}$/.test(value) }
 function validUserId(value) { return /^\d{1,20}$/.test(String(value || "")) }
@@ -67,9 +70,46 @@ function deliveryAllowed(id, res) {
   if (hit.count > 120) { res.status(429).type("text/plain").send("rate limit exceeded"); return false }
   return true
 }
-function loaderFor(url) {
-  const safeUrl = JSON.stringify(url)
-  return `-- Isnow protected loader; the access key is scoped to this published script.\nlocal SOURCE_URL = ${safeUrl}\nlocal function queueTeleport()\n    local q = rawget(getfenv and getfenv() or _G, "queue_on_teleport") or rawget(_G, "queueonteleport")\n    if not q then\n        local syn = rawget(_G, "syn")\n        q = syn and syn.queue_on_teleport\n    end\n    if type(q) == "function" then\n        pcall(q, "loadstring(game:HttpGet(" .. string.format(\"%q\", SOURCE_URL) .. "))()")\n    end\nend\nqueueTeleport()\npcall(function()\n    local players = game:GetService("Players")\n    local teleportService = game:GetService("TeleportService")\n    if players.LocalPlayer then\n        players.LocalPlayer.OnTeleport:Connect(queueTeleport)\n    end\n    teleportService.TeleportInitFailed:Connect(function()\n        task.delay(5, queueTeleport)\n    end)\nend)\nlocal ok, body = pcall(function() return game:HttpGet(SOURCE_URL) end)\nif not ok then warn("Isnow loader could not fetch the published script") return end\nlocal run, compileError = loadstring(body)\nif not run then error(compileError) end\nreturn run()\n`
+function loaderFor(ticketUrl, sourceBase, reloadUrl) {
+  const t = JSON.stringify(ticketUrl)
+  const s = JSON.stringify(sourceBase)
+  const r = JSON.stringify(reloadUrl)
+  return `-- Isnow protected bootstrap; source delivery requires a short-lived one-time ticket.
+local TICKET_URL = ${t}
+local SOURCE_BASE = ${s}
+local RELOAD_URL = ${r}
+local HttpService = game:GetService("HttpService")
+local function queueTeleport()
+    local q = rawget(getfenv and getfenv() or _G, "queue_on_teleport") or rawget(_G, "queueonteleport")
+    if not q then local syn = rawget(_G, "syn"); q = syn and syn.queue_on_teleport end
+    if type(q) == "function" then pcall(q, "loadstring(game:HttpGet(" .. string.format("%q", RELOAD_URL) .. "))()") end
+end
+local function denied() warn("Isnow loader: access denied or expired ticket") end
+local function run()
+    local nonce = HttpService:GenerateGUID(false)
+    local okTicket, ticketBody = pcall(function()
+        return game:HttpGet(TICKET_URL .. "&nonce=" .. HttpService:UrlEncode(nonce))
+    end)
+    if not okTicket then return denied() end
+    local parsedOk, ticketData = pcall(function() return HttpService:JSONDecode(ticketBody) end)
+    if not parsedOk or type(ticketData) ~= "table" or type(ticketData.ticket) ~= "string" then return denied() end
+    local okSource, body = pcall(function()
+        return game:HttpGet(SOURCE_BASE .. "?ticket=" .. HttpService:UrlEncode(ticketData.ticket))
+    end)
+    if not okSource then return denied() end
+    local fn, compileError = loadstring(body)
+    if not fn then error(compileError) end
+    return fn()
+end
+queueTeleport()
+pcall(function()
+    local players = game:GetService("Players")
+    local teleportService = game:GetService("TeleportService")
+    if players.LocalPlayer then players.LocalPlayer.OnTeleport:Connect(queueTeleport) end
+    teleportService.TeleportInitFailed:Connect(function() task.delay(5, queueTeleport) end)
+end)
+return run()
+`
 }
 loadScripts()
 
@@ -95,15 +135,38 @@ app.post("/api/admin/scripts", adminOnly, (req, res) => {
   const name = cleanScriptName(req.body?.name); const source = String(req.body?.source || "")
   if (!name) return res.status(400).json({ error: "a script name is required" }); if (!source.trim()) return res.status(400).json({ error: "script source is required" }); if (Buffer.byteLength(source, "utf8") > maxSourceBytes) return res.status(413).json({ error: `source exceeds ${maxSourceBytes} bytes` })
   const id = crypto.randomBytes(16).toString("hex"); const accessKey = crypto.randomBytes(32).toString("base64url"); const item = { id, name, version: 1, source, bytes: Buffer.byteLength(source, "utf8"), keyHash: hashKey(accessKey), createdAt: Date.now() }
-  scripts.set(id, item); persistScripts(); const sourceUrl = `${baseUrl(req)}/api/script/${id}?key=${encodeURIComponent(accessKey)}`; const loaderUrl = `${baseUrl(req)}/api/loader/${id}?key=${encodeURIComponent(accessKey)}`
-  res.status(201).json({ ok: true, id, name, version: item.version, createdAt: item.createdAt, loaderUrl, sourceUrl, loadstring: `loadstring(game:HttpGet(${JSON.stringify(loaderUrl)}))()` })
+  scripts.set(id, item); persistScripts(); const loaderUrl = `${baseUrl(req)}/api/loader/${id}?key=${encodeURIComponent(accessKey)}`
+  res.status(201).json({ ok: true, id, name, version: item.version, createdAt: item.createdAt, loaderUrl, loadstring: `loadstring(game:HttpGet(${JSON.stringify(loaderUrl)}))()` })
 })
 app.delete("/api/admin/scripts/:id", adminOnly, (req, res) => { if (!scripts.delete(String(req.params.id))) return res.status(404).json({ error: "script not found" }); persistScripts(); res.json({ ok: true }) })
-function scriptAccess(req, res, next) { const item = scripts.get(String(req.params.id)); const key = String(req.query.key || ""); if (!item || !key || !sameKey(key, item.keyHash)) return res.status(404).type("text/plain").send("not found"); if (!deliveryAllowed(item.id, res)) return; req.scriptItem = item; next() }
+function keyAccess(req, res, next) {
+  const item = scripts.get(String(req.params.id)); const key = String(req.query.key || "")
+  if (!item || !key || !sameKey(key, item.keyHash)) return res.status(404).type("text/plain").send("not found")
+  if (!deliveryAllowed(item.id, res)) return
+  req.scriptItem = item; req.accessKey = key; next()
+}
 function isNormalBrowser(req) { return /mozilla\/|chrome\/|safari\/|firefox\/|edg\//i.test(String(req.get("user-agent") || "")) && (req.get("sec-fetch-dest") === "document" || req.accepts("html")) }
 function browserDenied(res) { return res.status(404).set({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow, noarchive" }).type("text/plain").send('console.error("access denied")') }
-app.get("/api/script/:id", scriptAccess, (req, res) => { if (isNormalBrowser(req)) return browserDenied(res); res.set({ "Cache-Control": "no-store, private", "X-Robots-Tag": "noindex, nofollow, noarchive", "Content-Type": "text/plain; charset=utf-8" }); res.send(req.scriptItem.source) })
-app.get("/api/loader/:id", scriptAccess, (req, res) => { if (isNormalBrowser(req)) return browserDenied(res); const key = String(req.query.key); const sourceUrl = `${baseUrl(req)}/api/script/${req.scriptItem.id}?key=${encodeURIComponent(key)}`; res.set({ "Cache-Control": "no-store, private", "X-Robots-Tag": "noindex, nofollow, noarchive", "Content-Type": "text/plain; charset=utf-8" }); res.send(loaderFor(sourceUrl)) })
+app.get("/api/ticket/:id", keyAccess, (req, res) => {
+  if (isNormalBrowser(req)) return browserDenied(res)
+  const nonce = String(req.query.nonce || "")
+  if (!/^[a-f0-9-]{20,80}$/i.test(nonce)) return browserDenied(res)
+  const ticket = crypto.randomBytes(32).toString("base64url")
+  deliveryTickets.set(ticket, { scriptId: req.scriptItem.id, tokenHash: hashKey(ticket), nonce, expiresAt: Date.now() + 8_000, used: false })
+  res.set({ "Cache-Control": "no-store, private", "X-Robots-Tag": "noindex, nofollow, noarchive" }).json({ ticket })
+})
+app.get("/api/script/:id", (req, res) => {
+  if (isNormalBrowser(req)) return browserDenied(res)
+  const item = scripts.get(String(req.params.id)); const token = String(req.query.ticket || ""); const ticket = deliveryTickets.get(token)
+  if (!item || !ticket || ticket.scriptId !== item.id || ticket.expiresAt < Date.now() || ticket.used || !sameKey(token, ticket.tokenHash)) return browserDenied(res)
+  ticket.used = true; deliveryTickets.delete(token)
+  res.set({ "Cache-Control": "no-store, private", "X-Robots-Tag": "noindex, nofollow, noarchive", "Content-Type": "text/plain; charset=utf-8" }); res.send(item.source)
+})
+app.get("/api/loader/:id", keyAccess, (req, res) => {
+  if (isNormalBrowser(req)) return browserDenied(res)
+  const root = baseUrl(req); const id = req.scriptItem.id; const ticketUrl = `${root}/api/ticket/${id}?key=${encodeURIComponent(req.accessKey)}`; const sourceBase = `${root}/api/script/${id}`; const reloadUrl = `${root}/api/loader/${id}?key=${encodeURIComponent(req.accessKey)}`
+  res.set({ "Cache-Control": "no-store, private", "X-Robots-Tag": "noindex, nofollow, noarchive", "Content-Type": "text/plain; charset=utf-8" }); res.send(loaderFor(ticketUrl, sourceBase, reloadUrl))
+})
 
 app.get("/api/admin/players", adminOnly, async (_req, res) => {
   cleanup(); const list = [...users.values()].sort((a, b) => b.lastSeen - a.lastSeen); const players = await Promise.all(list.map(async (user) => ({ userId: user.userId || "", username: user.username || "Unknown", script: user.script || "default", firstSeen: user.firstSeen, lastSeen: user.lastSeen, totalExecutions: user.totalExecutions, online: Boolean(user.online), banned: isBanned(user.userId, user.username), headshot: await headshotFor(user.userId), profileUrl: user.userId ? `https://www.roblox.com/users/${user.userId}/profile` : "", joinUrl: user.online && user.placeId && user.jobId ? `https://www.roblox.com/games/start?placeId=${user.placeId}&gameInstanceId=${encodeURIComponent(user.jobId)}` : "", placeId: user.placeId || "" })))
