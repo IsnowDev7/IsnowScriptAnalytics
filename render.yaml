@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: isnow-script-analytics
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/stats
+    autoDeploy: true
