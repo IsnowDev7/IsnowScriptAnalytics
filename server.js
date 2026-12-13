@@ -1,5 +1,4 @@
 import express from "express"
-import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -7,7 +6,6 @@ const app = express()
 const port = process.env.PORT || 3000
 const ttl = 90_000
 const sessions = new Map()
-const adminToken = String(process.env.ADMIN_TOKEN || "").trim()
 const stateStore = String(process.env.STATE_STORE_PATH || "./data/ccu.json")
 const bootTime = Date.now()
 const metrics = { peakCcu: 0, lastSavedCcu: 0, totalHeartbeats: 0, updatedAt: 0 }
@@ -44,13 +42,6 @@ function loadState() {
     metrics.updatedAt = Number(saved.updatedAt) || 0
   } catch {}
 }
-function adminOnly(req, res, next) {
-  if (!adminToken) return res.status(503).json({ error: "ADMIN_TOKEN is not configured" })
-  const supplied = Buffer.from(String(req.get("authorization") || "").replace(/^Bearer\s+/i, ""))
-  const expected = Buffer.from(adminToken)
-  if (!supplied.length || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) return res.status(401).json({ error: "unauthorized" })
-  next()
-}
 
 loadState()
 
@@ -68,12 +59,6 @@ app.get("/api/heartbeat", (req, res) => {
 })
 
 app.get("/api/stats", (_req, res) => {
-  const ccu = currentCcu()
-  res.json({ ccu, currentCcu: ccu, lastSavedCcu: metrics.lastSavedCcu, peakCcu: metrics.peakCcu, totalHeartbeats: metrics.totalHeartbeats, updatedAt: metrics.updatedAt || Date.now() })
-})
-
-app.get("/api/admin/me", adminOnly, (_req, res) => res.json({ ok: true }))
-app.get("/api/admin/ccu", adminOnly, (_req, res) => {
   const ccu = currentCcu()
   res.json({ ccu, currentCcu: ccu, lastSavedCcu: metrics.lastSavedCcu, peakCcu: metrics.peakCcu, totalHeartbeats: metrics.totalHeartbeats, updatedAt: metrics.updatedAt || Date.now() })
 })

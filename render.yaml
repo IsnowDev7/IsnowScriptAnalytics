@@ -8,7 +8,5 @@ services:
     healthCheckPath: /api/stats
     autoDeploy: true
     envVars:
-      - key: ADMIN_TOKEN
-        generateValue: true
       - key: STATE_STORE_PATH
         value: ./data/state.json
