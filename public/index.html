@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Isnow Script Analytics</title>
+<style>
+body{margin:0;background:#101216;color:#f5f7fa;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}.card{background:#1a1e25;border:1px solid #303746;border-radius:16px;padding:32px;min-width:260px;text-align:center}h1{font-size:20px;margin:0 0 20px}.count{font-size:64px;font-weight:700;color:#55e39b}.muted{color:#9ca6b6;font-size:13px;margin-top:10px}
+</style>
+</head>
+<body><main class="card"><h1>Active Script Users</h1><div id="count" class="count">—</div><div id="updated" class="muted">Loading…</div></main>
+<script>
+async function update(){try{const r=await fetch('/api/stats');const d=await r.json();document.querySelector('#count').textContent=d.active;document.querySelector('#updated').textContent='Updated '+new Date(d.updatedAt).toLocaleTimeString()}catch{document.querySelector('#updated').textContent='Unavailable'}}update();setInterval(update,15000)
+</script></body></html>
