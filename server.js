@@ -7,6 +7,8 @@ const port = process.env.PORT || 3000
 const ttl = 90_000
 const sessions = new Map()
 const users = new Map()
+const bannedUsers = new Set()
+const pendingActions = new Map()
 const stateStore = String(process.env.STATE_STORE_PATH || "./data/ccu.json")
 const metrics = { peakCcu: 0, lastSavedCcu: 0, totalHeartbeats: 0, updatedAt: 0 }
 const commands = { rejoinVersion: 0, rejoinMessage: "APL Premium rejoining you shortly.", updatedAt: 0 }
@@ -33,7 +35,7 @@ function saveState() {
   try {
     fs.mkdirSync(path.dirname(stateStore), { recursive: true })
     const temp = `${stateStore}.tmp`
-    fs.writeFileSync(temp, JSON.stringify({ metrics, users: [...users.values()], commands, savedAt: Date.now() }), "utf8")
+    fs.writeFileSync(temp, JSON.stringify({ metrics, users: [...users.values()], bannedUsers: [...bannedUsers], commands, savedAt: Date.now() }), "utf8")
     fs.renameSync(temp, stateStore)
   } catch (error) { console.error("CCU save failed:", error.message) }
 }
@@ -49,6 +51,7 @@ function loadState() {
     metrics.totalHeartbeats = Number(saved.metrics?.totalHeartbeats ?? saved.totalHeartbeats) || 0
     metrics.updatedAt = Number(saved.metrics?.updatedAt ?? saved.updatedAt) || 0
     for (const user of Array.isArray(saved.users) ? saved.users : []) if (user.key) users.set(user.key, user)
+    for (const id of Array.isArray(saved.bannedUsers) ? saved.bannedUsers : []) bannedUsers.add(String(id))
     if (saved.commands) Object.assign(commands, saved.commands)
   } catch {}
 }
@@ -77,9 +80,12 @@ app.get("/api/heartbeat", (req, res) => {
   const item = { session, lastSeen: Date.now(), userId, username, executor, status }
   sessions.set(session, item)
   users.set(key, { key, userId, username, executor, status: "online", permanent: status === "permanent", lastSeen: item.lastSeen })
+  const action = pendingActions.get(userId)
+  if (action && action.expiresAt > Date.now()) pendingActions.delete(userId)
+  const banned = bannedUsers.has(userId)
   const active = currentCcu()
   metrics.lastSavedCcu = active; metrics.peakCcu = Math.max(metrics.peakCcu, active); metrics.totalHeartbeats += 1; metrics.updatedAt = Date.now(); scheduleSave()
-  res.json({ ok: true, ccu: active, command: commands.rejoinVersion, message: commands.rejoinMessage })
+  res.json({ ok: true, ccu: active, command: commands.rejoinVersion, message: commands.rejoinMessage, banned, action: action && action.expiresAt > Date.now() ? action.type : null })
 })
 
 app.get("/api/stats", (_req, res) => {
@@ -92,6 +98,15 @@ app.get("/api/users", (_req, res) => {
 app.post("/api/rejoin", requireAdmin, (_req, res) => {
   commands.rejoinVersion += 1; commands.updatedAt = Date.now(); commands.rejoinMessage = "APL Premium rejoining you shortly."; scheduleSave()
   res.json({ ok: true, command: commands.rejoinVersion, message: commands.rejoinMessage })
+})
+app.post("/api/action", requireAdmin, (req, res) => {
+  const userId = clean(req.body?.userId, 32)
+  const type = req.body?.type === "ban" ? "ban" : req.body?.type === "kick" ? "kick" : ""
+  if (!userId || !type) return res.status(400).json({ error: "userId and action type are required" })
+  if (type === "ban") { bannedUsers.add(userId); const user = users.get(`id:${userId}`); if (user) user.status = "banned" }
+  else pendingActions.set(userId, { type: "kick", expiresAt: Date.now() + 120_000 })
+  scheduleSave()
+  res.json({ ok: true, userId, action: type })
 })
 
 app.listen(port, () => console.log(`CCU service listening on ${port}`))
