@@ -95,6 +95,17 @@ app.get("/api/stats", (_req, res) => {
 app.get("/api/users", (_req, res) => {
   cleanup(); res.json({ users: [...users.values()].sort((a, b) => String(a.username).localeCompare(String(b.username))), executors: executorCounts() })
 })
+app.get("/api/avatar/:userId", async (req, res) => {
+  const userId = String(req.params.userId || "")
+  if (!/^\d{1,20}$/.test(userId)) return res.status(400).json({ error: "invalid user id" })
+  try {
+    const response = await fetch(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`)
+    const data = await response.json()
+    const imageUrl = data?.data?.[0]?.imageUrl
+    if (!imageUrl) return res.status(404).json({ error: "avatar unavailable" })
+    res.redirect(imageUrl)
+  } catch { res.status(502).json({ error: "avatar lookup failed" }) }
+})
 app.post("/api/rejoin", requireAdmin, (_req, res) => {
   commands.rejoinVersion += 1; commands.updatedAt = Date.now(); commands.rejoinMessage = "APL Premium rejoining you shortly."; scheduleSave()
   res.json({ ok: true, command: commands.rejoinVersion, message: commands.rejoinMessage })
