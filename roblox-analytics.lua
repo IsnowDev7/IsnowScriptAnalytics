@@ -9,19 +9,51 @@ local LastCommand = 0
 local Permanent = false
 
 local function ExecutorName()
-    local env = (type(getgenv) == "function" and getgenv()) or _G
-    local candidates = {
-        env and env.identifyexecutor,
-        env and env.getexecutorname,
-        type(identifyexecutor) == "function" and identifyexecutor or nil,
-        type(getexecutorname) == "function" and getexecutorname or nil,
-        syn and syn.getexecutorname,
-    }
-    for _, detector in ipairs(candidates) do
-        if type(detector) == "function" then
-            local ok, a, b = pcall(detector)
-            local value = ok and (a or b)
+    local scopes = {}
+    local function addScope(scope)
+        if type(scope) == "table" then scopes[#scopes + 1] = scope end
+    end
+    pcall(function() if type(getgenv) == "function" then addScope(getgenv()) end end)
+    pcall(function() if type(getfenv) == "function" then addScope(getfenv(0)) end end)
+    pcall(function() if type(getrenv) == "function" then addScope(getrenv()) end end)
+    addScope(_G)
+
+    local function call(scope, name)
+        local ok, fn = pcall(function() return scope and scope[name] end)
+        if ok and type(fn) == "function" then
+            local worked, a, b = pcall(fn)
+            local value = worked and (a or b)
             if value and tostring(value) ~= "" then return tostring(value) end
+        end
+    end
+    local apiNames = { "identifyexecutor", "getexecutorname", "get_executor_name", "getexecutor", "identifyExecutor" }
+    for _, scope in ipairs(scopes) do
+        for _, name in ipairs(apiNames) do
+            local value = call(scope, name)
+            if value then return value end
+        end
+        local synTable = scope.syn
+        local value = call(synTable, "getexecutorname") or call(synTable, "identifyexecutor")
+        if value then return value end
+    end
+
+    -- Fallback markers for executors that do not expose an identification API.
+    local markers = {
+        { "Delta", { "Delta", "delta" } },
+        { "Fluxus", { "Fluxus", "fluxus" } },
+        { "Arceus X", { "ArceusX", "Arceus_X" } },
+        { "Wave", { "Wave", "wave" } },
+        { "Solara", { "Solara", "solara" } },
+        { "Electron", { "Electron", "electron" } },
+        { "KRNL", { "KRNL_LOADED", "krnl" } },
+        { "Synapse X", { "syn", "SYN_LOADED", "SYNAPSE_LOADED" } },
+    }
+    for _, marker in ipairs(markers) do
+        for _, scope in ipairs(scopes) do
+            for _, key in ipairs(marker[2]) do
+                local ok, present = pcall(function() return scope[key] end)
+                if ok and present ~= nil and present ~= false then return marker[1] end
+            end
         end
     end
     return "Unknown"
