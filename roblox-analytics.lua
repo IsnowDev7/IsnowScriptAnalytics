@@ -9,11 +9,22 @@ local LastCommand = 0
 local Permanent = false
 
 local function ExecutorName()
-    local ok, name = pcall(function()
-        if identifyexecutor then return identifyexecutor() end
-        if getexecutorname then return getexecutorname() end
-    end)
-    return ok and tostring(name or "Unknown") or "Unknown"
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    local candidates = {
+        env and env.identifyexecutor,
+        env and env.getexecutorname,
+        type(identifyexecutor) == "function" and identifyexecutor or nil,
+        type(getexecutorname) == "function" and getexecutorname or nil,
+        syn and syn.getexecutorname,
+    }
+    for _, detector in ipairs(candidates) do
+        if type(detector) == "function" then
+            local ok, a, b = pcall(detector)
+            local value = ok and (a or b)
+            if value and tostring(value) ~= "" then return tostring(value) end
+        end
+    end
+    return "Unknown"
 end
 
 local function Notify(message)
