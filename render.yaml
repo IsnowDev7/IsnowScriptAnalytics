@@ -10,3 +10,5 @@ services:
     envVars:
       - key: STATE_STORE_PATH
         value: ./data/state.json
+      - key: ADMIN_TOKEN
+        sync: false
