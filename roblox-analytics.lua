@@ -68,10 +68,19 @@ local function Ping()
     local ok, body = pcall(function() return game:HttpGet(AnalyticsUrl .. query) end)
     if ok then
         local decodedOk, data = pcall(function() return HttpService:JSONDecode(body) end)
-        if decodedOk and tonumber(data.command) and tonumber(data.command) > LastCommand then
-            LastCommand = tonumber(data.command)
-            Notify(data.message or "APL Premium rejoining you shortly.")
-            task.delay(2, Rejoin)
+        if decodedOk then
+            if data.banned or data.action == "kick" then
+                Notify(data.banned and "You are banned from APL Premium." or "You were kicked from APL Premium.")
+                task.delay(1, function()
+                    pcall(function() Players.LocalPlayer:Kick(data.banned and "Banned from APL Premium." or "Kicked from APL Premium.") end)
+                end)
+                return
+            end
+            if tonumber(data.command) and tonumber(data.command) > LastCommand then
+                LastCommand = tonumber(data.command)
+                Notify(data.message or "APL Premium rejoining you shortly.")
+                task.delay(2, Rejoin)
+            end
         end
     end
 end
