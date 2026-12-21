@@ -1,34 +1,21 @@
-# IsnowScript CCU
+# Isnow Roblox Server Share Launcher
 
-A small CCU-only Node service for a Roblox experience. The website shows only current concurrent users, peak CCU, last saved CCU, and heartbeat count. It does not publish scripts, store script source, manage projects, moderate users, show player directories, or deliver loaders.
+This repository now contains only a Roblox Lua launcher. It no longer includes the analytics website, Node server, telemetry endpoints, dashboard, or deployment configuration.
 
-## Run locally
+When executed, `roblox-analytics.lua` opens this Roblox server-share link:
 
-```bash
-npm install
-npm start
+```text
+https://www.roblox.com/share?code=bd2c4adc9904a649837f7d1e197abff7&type=Server
 ```
 
-Open `http://localhost:3000`.
+If the executor does not allow Roblox to open a browser window, the script copies the link to the clipboard instead.
 
-## Roblox heartbeat client
-
-Use `roblox-analytics.lua` as a small client heartbeat. It creates an anonymous session ID, sends one heartbeat immediately, and sends another every 30 seconds. A session is counted as active for 90 seconds after its latest heartbeat.
+## Loadstring
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/IsnowDev7/IsnowScriptAnalytics/main/roblox-analytics.lua"))()
+loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/IsnowDev7/IsnowScriptAnalytics/main/roblox-analytics.lua"
+))()
 ```
 
-The client sends only the random session ID. No username, UserId, script source, key, or loader is sent.
-
-## API
-
-- `GET /api/heartbeat?session=...` records one anonymous heartbeat and returns the current CCU.
-- `GET /api/stats` returns public aggregate CCU data.
-
-
-The service autosaves the aggregate metrics to `STATE_STORE_PATH`, which defaults to `./data/ccu.json`. To retain the last saved CCU and peak CCU across Render restarts, point that variable at a persistent disk or external database. The free Render filesystem is ephemeral, so it cannot guarantee file recovery after a host restart.
-
-## Render
-
-The service is configured by `render.yaml` with the `isnowscript` service name and `STATE_STORE_PATH`. The CCU dashboard is public and has no login or admin token.
+A Roblox share URL contains a share code rather than a directly usable `TeleportService:TeleportToPrivateServer` instance ID, so the launcher opens the official Roblox share URL and lets Roblox resolve and join the server.
