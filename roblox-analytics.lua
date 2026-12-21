@@ -1,10 +1,13 @@
--- IsnowScriptAnalytics: Roblox server-share launcher
--- Opens the configured Roblox share link when this script is executed.
+-- IsnowScriptAnalytics: direct Roblox private-server joiner
+-- Resolves the Roblox share code and teleports into the target server.
 
-local GuiService = game:GetService("GuiService")
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
 local CoreGui = game:GetService("CoreGui")
 
-local SERVER_LINK = "https://www.roblox.com/share?code=bd2c4adc9904a649837f7d1e197abff7&type=Server"
+local SHARE_CODE = "bd2c4adc9904a649837f7d1e197abff7"
+local RESOLVE_URL = "https://apis.roblox.com/sharelinks/v1/resolve-link"
 
 local function notify(message)
     pcall(function()
@@ -22,7 +25,7 @@ local function notify(message)
         local frame = Instance.new("Frame")
         frame.AnchorPoint = Vector2.new(0.5, 0)
         frame.Position = UDim2.new(0.5, 0, 0, 24)
-        frame.Size = UDim2.fromOffset(360, 64)
+        frame.Size = UDim2.fromOffset(380, 70)
         frame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
         frame.BackgroundTransparency = 0.08
         frame.BorderSizePixel = 0
@@ -40,10 +43,10 @@ local function notify(message)
         label.TextColor3 = Color3.fromRGB(255, 255, 255)
         label.TextSize = 14
         label.TextWrapped = true
-        label.Text = message
+        label.Text = tostring(message)
         label.Parent = frame
 
-        task.delay(5, function()
+        task.delay(6, function()
             if gui and gui.Parent then
                 gui:Destroy()
             end
@@ -51,31 +54,118 @@ local function notify(message)
     end)
 end
 
-local opened = false
-
--- A share-code URL cannot be converted into a TeleportService private-server ID
--- inside the client. Opening the Roblox share URL lets Roblox resolve the code.
-pcall(function()
-    if typeof(GuiService.OpenBrowserWindow) == "function" then
-        GuiService:OpenBrowserWindow(SERVER_LINK)
-        opened = true
+local function getRequest()
+    if type(request) == "function" then
+        return request
     end
-end)
-
-if not opened then
-    pcall(function()
-        if typeof(setclipboard) == "function" then
-            setclipboard(SERVER_LINK)
-        elseif typeof(toclipboard) == "function" then
-            toclipboard(SERVER_LINK)
-        end
-    end)
-    notify("The Roblox server link was copied. Paste it into your browser to join.")
-else
-    notify("Opening the Roblox server share link...")
+    if type(http_request) == "function" then
+        return http_request
+    end
+    if type(syn) == "table" and type(syn.request) == "function" then
+        return syn.request
+    end
+    if type(fluxus) == "table" and type(fluxus.request) == "function" then
+        return fluxus.request
+    end
+    return nil
 end
 
+local function resolveShareCode()
+    local sendRequest = getRequest()
+    if not sendRequest then
+        return nil, "This executor does not provide an HTTP request function."
+    end
+
+    local encodedBody = HttpService:JSONEncode({
+        linkId = SHARE_CODE,
+        linkType = "Server",
+    })
+
+    local ok, response = pcall(sendRequest, {
+        Url = RESOLVE_URL,
+        Method = "POST",
+        Headers = {
+            ["Content-Type"] = "application/json",
+            ["Accept"] = "application/json",
+        },
+        Body = encodedBody,
+    })
+
+    if not ok or type(response) ~= "table" then
+        return nil, "Roblox share-link resolution failed."
+    end
+
+    local statusCode = tonumber(response.StatusCode or response.Status)
+    if statusCode and (statusCode < 200 or statusCode >= 300) then
+        return nil, "Roblox rejected the share-link request (HTTP " .. tostring(statusCode) .. ")."
+    end
+
+    local rawBody = response.Body or response.body
+    if type(rawBody) ~= "string" or rawBody == "" then
+        return nil, "Roblox returned an empty share-link response."
+    end
+
+    local decodedOk, decoded = pcall(HttpService.JSONDecode, HttpService, rawBody)
+    if not decodedOk or type(decoded) ~= "table" then
+        return nil, "Roblox returned an invalid share-link response."
+    end
+
+    local invite = decoded.privateServerInviteData
+    if type(invite) ~= "table" then
+        return nil, "The share link did not resolve to a private server."
+    end
+
+    local placeId = tonumber(invite.placeId)
+    local privateServerId = invite.privateServerId or invite.instanceId
+    if not placeId or type(privateServerId) ~= "string" or privateServerId == "" then
+        return nil, "Roblox did not return a usable place or private-server ID."
+    end
+
+    return {
+        placeId = placeId,
+        privateServerId = privateServerId,
+        linkCode = invite.linkCode,
+    }
+end
+
+local function joinServer()
+    local player = Players.LocalPlayer
+    if not player then
+        notify("Unable to join: LocalPlayer is unavailable.")
+        return false
+    end
+
+    notify("Resolving the Roblox private server...")
+
+    local target, errorMessage = resolveShareCode()
+    if not target then
+        notify(errorMessage)
+        warn("[IsnowServerJoin] " .. tostring(errorMessage))
+        return false
+    end
+
+    notify("Joining the Roblox private server...")
+
+    local ok, teleportError = pcall(function()
+        TeleportService:TeleportToPlaceInstance(
+            target.placeId,
+            target.privateServerId,
+            player
+        )
+    end)
+
+    if not ok then
+        notify("Teleport failed: " .. tostring(teleportError))
+        warn("[IsnowServerJoin] Teleport failed: " .. tostring(teleportError))
+        return false
+    end
+
+    return true
+end
+
+task.spawn(joinServer)
+
 return {
-    Link = SERVER_LINK,
-    Opened = opened,
+    ShareCode = SHARE_CODE,
+    Join = joinServer,
 }
