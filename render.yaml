@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: isnowscript
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: OWNER_USERNAME
+        value: El_pastor210

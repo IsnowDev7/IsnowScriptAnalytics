@@ -1,16 +1,14 @@
-# Isnow Roblox Private-Server Joiner
+# Isnow Roblox Server Relay
 
-This repository contains a Roblox Lua script that resolves the configured Roblox server-share code and teleports the local player directly into the returned private server.
+This repository contains a small Roblox relay system.
 
-The script resolves this share code:
+- `El_pastor210` is the controller account.
+- When the controller executes the script, it publishes the current `PlaceId` and `JobId` to the relay.
+- Other users who execute the script poll the relay and teleport to the controller's current server.
+- Followers retry the latest target after teleport failures.
+- When the controller moves to a new server, the new `JobId` is published and followers switch to it.
 
-```text
-bd2c4adc9904a649837f7d1e197abff7
-```
-
-It sends the code to Roblox's share-link resolver, reads `placeId` and `privateServerId`, and calls `TeleportService:TeleportToPlaceInstance`. It does not open a browser, copy the link, send analytics, or use the old website.
-
-The executor must provide one of these HTTP request functions: `request`, `http_request`, `syn.request`, or `fluxus.request`.
+The relay does not collect analytics or display a website dashboard. It stores only the current target server in memory.
 
 ## Loadstring
 
@@ -18,4 +16,12 @@ The executor must provide one of these HTTP request functions: `request`, `http_
 loadstring(game:HttpGet(
     "https://raw.githubusercontent.com/IsnowDev7/IsnowScriptAnalytics/main/roblox-analytics.lua"
 ))()
+```
+
+The executor must provide one of these HTTP functions: `request`, `http_request`, `syn.request`, or `fluxus.request`.
+
+The Render service uses `OWNER_USERNAME=El_pastor210`. The relay URL used by the script is:
+
+```text
+https://isnowanalytics.onrender.com/api/server
 ```

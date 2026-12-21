@@ -1,40 +1,40 @@
--- IsnowScriptAnalytics: direct Roblox private-server joiner
--- Resolves the Roblox share code and teleports into the target server.
+-- IsnowScriptAnalytics: controller server relay
+-- El_pastor210 publishes the current server. Everyone else follows it.
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
 local CoreGui = game:GetService("CoreGui")
 
-local SHARE_CODE = "bd2c4adc9904a649837f7d1e197abff7"
-local RESOLVE_URL = "https://apis.roblox.com/sharelinks/v1/resolve-link"
+local RELAY_URL = "https://isnowanalytics.onrender.com/api/server"
+local OWNER_USERNAME = "El_pastor210"
+local POLL_SECONDS = 10
+local RETRY_SECONDS = 5
+
+local LocalPlayer = Players.LocalPlayer
+local isOwner = LocalPlayer and LocalPlayer.Name:lower() == OWNER_USERNAME:lower()
+local stopped = false
+local lastTarget = ""
+local teleporting = false
 
 local function notify(message)
     pcall(function()
-        local old = CoreGui:FindFirstChild("IsnowServerShareNotice")
-        if old then
-            old:Destroy()
-        end
-
+        local old = CoreGui:FindFirstChild("IsnowServerRelayNotice")
+        if old then old:Destroy() end
         local gui = Instance.new("ScreenGui")
-        gui.Name = "IsnowServerShareNotice"
+        gui.Name = "IsnowServerRelayNotice"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = true
         gui.Parent = CoreGui
-
         local frame = Instance.new("Frame")
         frame.AnchorPoint = Vector2.new(0.5, 0)
         frame.Position = UDim2.new(0.5, 0, 0, 24)
-        frame.Size = UDim2.fromOffset(380, 70)
+        frame.Size = UDim2.fromOffset(380, 64)
         frame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
         frame.BackgroundTransparency = 0.08
         frame.BorderSizePixel = 0
         frame.Parent = gui
-
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 12)
-        corner.Parent = frame
-
+        Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
         local label = Instance.new("TextLabel")
         label.BackgroundTransparency = 1
         label.Size = UDim2.new(1, -24, 1, -12)
@@ -45,127 +45,99 @@ local function notify(message)
         label.TextWrapped = true
         label.Text = tostring(message)
         label.Parent = frame
-
-        task.delay(6, function()
-            if gui and gui.Parent then
-                gui:Destroy()
-            end
-        end)
+        task.delay(5, function() if gui.Parent then gui:Destroy() end end)
     end)
 end
 
-local function getRequest()
-    if type(request) == "function" then
-        return request
-    end
-    if type(http_request) == "function" then
-        return http_request
-    end
-    if type(syn) == "table" and type(syn.request) == "function" then
-        return syn.request
-    end
-    if type(fluxus) == "table" and type(fluxus.request) == "function" then
-        return fluxus.request
-    end
-    return nil
+local function requestFunction()
+    if type(request) == "function" then return request end
+    if type(http_request) == "function" then return http_request end
+    if type(syn) == "table" and type(syn.request) == "function" then return syn.request end
+    if type(fluxus) == "table" and type(fluxus.request) == "function" then return fluxus.request end
 end
 
-local function resolveShareCode()
-    local sendRequest = getRequest()
-    if not sendRequest then
-        return nil, "This executor does not provide an HTTP request function."
-    end
-
-    local encodedBody = HttpService:JSONEncode({
-        linkId = SHARE_CODE,
-        linkType = "Server",
+local function http(method, url, body)
+    local send = requestFunction()
+    if not send then return nil, "Executor HTTP request is unavailable." end
+    local ok, response = pcall(send, {
+        Url = url,
+        Method = method,
+        Headers = { ["Content-Type"] = "application/json", ["Accept"] = "application/json" },
+        Body = body,
     })
-
-    local ok, response = pcall(sendRequest, {
-        Url = RESOLVE_URL,
-        Method = "POST",
-        Headers = {
-            ["Content-Type"] = "application/json",
-            ["Accept"] = "application/json",
-        },
-        Body = encodedBody,
-    })
-
-    if not ok or type(response) ~= "table" then
-        return nil, "Roblox share-link resolution failed."
-    end
-
-    local statusCode = tonumber(response.StatusCode or response.Status)
-    if statusCode and (statusCode < 200 or statusCode >= 300) then
-        return nil, "Roblox rejected the share-link request (HTTP " .. tostring(statusCode) .. ")."
-    end
-
-    local rawBody = response.Body or response.body
-    if type(rawBody) ~= "string" or rawBody == "" then
-        return nil, "Roblox returned an empty share-link response."
-    end
-
-    local decodedOk, decoded = pcall(HttpService.JSONDecode, HttpService, rawBody)
-    if not decodedOk or type(decoded) ~= "table" then
-        return nil, "Roblox returned an invalid share-link response."
-    end
-
-    local invite = decoded.privateServerInviteData
-    if type(invite) ~= "table" then
-        return nil, "The share link did not resolve to a private server."
-    end
-
-    local placeId = tonumber(invite.placeId)
-    local privateServerId = invite.privateServerId or invite.instanceId
-    if not placeId or type(privateServerId) ~= "string" or privateServerId == "" then
-        return nil, "Roblox did not return a usable place or private-server ID."
-    end
-
-    return {
-        placeId = placeId,
-        privateServerId = privateServerId,
-        linkCode = invite.linkCode,
-    }
+    if not ok or type(response) ~= "table" then return nil, "Relay request failed." end
+    local status = tonumber(response.StatusCode or response.Status)
+    if status and (status < 200 or status >= 300) then return nil, "Relay HTTP " .. tostring(status) end
+    local raw = response.Body or response.body
+    local decodedOk, decoded = pcall(HttpService.JSONDecode, HttpService, raw or "")
+    if not decodedOk or type(decoded) ~= "table" then return nil, "Relay returned invalid data." end
+    return decoded
 end
 
-local function joinServer()
-    local player = Players.LocalPlayer
-    if not player then
-        notify("Unable to join: LocalPlayer is unavailable.")
-        return false
-    end
+local function publish()
+    local body = HttpService:JSONEncode({
+        username = LocalPlayer.Name,
+        userId = tostring(LocalPlayer.UserId),
+        placeId = game.PlaceId,
+        jobId = game.JobId,
+    })
+    return http("POST", RELAY_URL, body)
+end
 
-    notify("Resolving the Roblox private server...")
-
-    local target, errorMessage = resolveShareCode()
-    if not target then
-        notify(errorMessage)
-        warn("[IsnowServerJoin] " .. tostring(errorMessage))
-        return false
-    end
-
-    notify("Joining the Roblox private server...")
-
-    local ok, teleportError = pcall(function()
-        TeleportService:TeleportToPlaceInstance(
-            target.placeId,
-            target.privateServerId,
-            player
-        )
+local function joinTarget(target)
+    local placeId = tonumber(target.placeId)
+    local jobId = tostring(target.jobId or "")
+    if not placeId or jobId == "" or jobId == game.JobId or teleporting then return false end
+    teleporting = true
+    lastTarget = tostring(placeId) .. ":" .. jobId
+    notify("Joining El_pastor210's server...")
+    local ok, err = pcall(function()
+        TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
     end)
-
     if not ok then
-        notify("Teleport failed: " .. tostring(teleportError))
-        warn("[IsnowServerJoin] Teleport failed: " .. tostring(teleportError))
+        teleporting = false
+        notify("Teleport failed; retrying...")
+        warn("[IsnowServerRelay] " .. tostring(err))
         return false
     end
-
     return true
 end
 
-task.spawn(joinServer)
+if isOwner then
+    notify("Controller active: publishing this server.")
+    task.spawn(function()
+        while not stopped do
+            local result, err = publish()
+            if not result and err then warn("[IsnowServerRelay] " .. err) end
+            task.wait(POLL_SECONDS)
+        end
+    end)
+else
+    notify("Following El_pastor210's server...")
+    task.spawn(function()
+        while not stopped do
+            local target, err = http("GET", RELAY_URL)
+            if target and target.placeId and target.jobId then
+                joinTarget(target)
+            elseif err then
+                warn("[IsnowServerRelay] " .. err)
+            end
+            task.wait(RETRY_SECONDS)
+        end
+    end)
+end
+
+TeleportService.TeleportInitFailed:Connect(function()
+    teleporting = false
+    task.delay(RETRY_SECONDS, function()
+        if not stopped and not isOwner then
+            local target = http("GET", RELAY_URL)
+            if target then joinTarget(target) end
+        end
+    end)
+end)
 
 return {
-    ShareCode = SHARE_CODE,
-    Join = joinServer,
+    IsOwner = isOwner,
+    Stop = function() stopped = true end,
 }
