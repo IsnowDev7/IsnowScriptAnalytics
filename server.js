@@ -3,7 +3,6 @@ import express from "express"
 const app = express()
 const port = process.env.PORT || 3000
 const ownerUsername = String(process.env.OWNER_USERNAME || "El_pastor210").toLowerCase()
-const ownerUserId = String(process.env.OWNER_USER_ID || "10727776230")
 const state = {
   username: "",
   userId: "",
@@ -35,7 +34,7 @@ app.post("/api/server", (req, res) => {
   const placeId = Number(req.body?.placeId)
   const jobId = clean(req.body?.jobId, 100)
 
-  if (userId !== ownerUserId || username.toLowerCase() !== ownerUsername) {
+  if (username.toLowerCase() !== ownerUsername) {
     return res.status(403).json({ ok: false, error: "Only the configured controller account can publish." })
   }
   if (!Number.isSafeInteger(placeId) || placeId <= 0 || !validJobId(jobId)) {

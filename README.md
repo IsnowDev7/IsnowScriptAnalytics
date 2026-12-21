@@ -2,7 +2,7 @@
 
 This repository contains a small Roblox relay system.
 
-- `El_pastor210` (`UserId: 10727776230`) is the controller account.
+- `El_pastor210` is the controller account.
 - When the controller executes the script, it publishes the current `PlaceId` and `JobId` to the relay.
 - Other users who execute the script poll the relay and teleport to the controller's current server.
 - Followers retry the latest target after teleport failures.
@@ -20,7 +20,7 @@ loadstring(game:HttpGet(
 
 The executor must provide one of these HTTP functions: `request`, `http_request`, `syn.request`, or `fluxus.request`.
 
-The Render service uses `OWNER_USERNAME=El_pastor210` and `OWNER_USER_ID=10727776230`. The relay URL used by the script is:
+The Render service uses `OWNER_USERNAME=El_pastor210`. The relay URL used by the script is:
 
 ```text
 https://isnowanalytics.onrender.com/api/server

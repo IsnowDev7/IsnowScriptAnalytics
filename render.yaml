@@ -8,5 +8,3 @@ services:
     envVars:
       - key: OWNER_USERNAME
         value: El_pastor210
-      - key: OWNER_USER_ID
-        value: "10727776230"
