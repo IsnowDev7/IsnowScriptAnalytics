@@ -13,6 +13,8 @@ const state = {
 
 app.use(express.json({ limit: "8kb" }))
 
+app.get("/healthz", (_req, res) => res.status(200).json({ ok: true }))
+
 function clean(value, max = 100) {
   return String(value ?? "").trim().slice(0, max)
 }
@@ -52,4 +54,4 @@ app.post("/api/server", (req, res) => {
 })
 
 app.get("/", (_req, res) => res.type("text").send("Isnow server relay is online."))
-app.listen(port, () => console.log(`Isnow server relay listening on ${port}`))
+app.listen(port, "0.0.0.0", () => console.log(`Isnow server relay listening on ${port}`))
