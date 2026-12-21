@@ -8,11 +8,12 @@ local CoreGui = game:GetService("CoreGui")
 
 local RELAY_URL = "https://isnowanalytics.onrender.com/api/server"
 local OWNER_USERNAME = "El_pastor210"
+local OWNER_USER_ID = 10727776230
 local POLL_SECONDS = 10
 local RETRY_SECONDS = 5
 
 local LocalPlayer = Players.LocalPlayer
-local isOwner = LocalPlayer and LocalPlayer.Name:lower() == OWNER_USERNAME:lower()
+local isOwner = LocalPlayer and LocalPlayer.UserId == OWNER_USER_ID
 local stopped = false
 local lastTarget = ""
 local teleporting = false
